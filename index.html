@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatKu</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,Segoe UI,Roboto,sans-serif}
+body{margin:0;background:#ece5dd;height:100vh}
+.hidden{display:none!important}
+#auth{max-width:380px;margin:8vh auto;background:#fff;padding:28px;border-radius:14px;box-shadow:0 4px 24px #0002}
+#auth h1{color:#075e54;margin:0 0 4px}#auth p{color:#666;margin:0 0 18px}
+input{width:100%;padding:12px;margin:6px 0;border:1px solid #ccc;border-radius:8px;font-size:15px}
+button{background:#25d366;border:0;padding:12px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;width:100%}
+button:hover{background:#1eb856}.link{color:#075e54;cursor:pointer;text-align:center;display:block;margin-top:12px}
+.err{color:#c0392b;min-height:20px;font-size:14px}
+#app{display:flex;height:100vh;background:#fff}
+#side{width:340px;border-right:1px solid #ddd;display:flex;flex-direction:column}
+#me{background:#075e54;color:#fff;padding:14px;display:flex;justify-content:space-between;align-items:center}
+#me button{width:auto;padding:6px 12px;background:#128c7e;color:#fff}
+#contacts{overflow:auto;flex:1}
+.contact{padding:14px;border-bottom:1px solid #eee;cursor:pointer}
+.contact:hover,.contact.active{background:#f0f2f5}
+.contact b{display:block}.contact span{color:#666;font-size:13px}
+.badge{background:#25d366;color:#fff;border-radius:50%;padding:1px 7px;font-size:12px;float:right}
+#chat{flex:1;display:flex;flex-direction:column;background:#ece5dd}
+#head{background:#075e54;color:#fff;padding:16px;font-weight:600}
+#msgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:70%;padding:9px 12px;border-radius:10px;background:#fff;align-self:flex-start;box-shadow:0 1px 1px #0002}
+.msg.mine{background:#dcf8c6;align-self:flex-end}
+.msg small{display:block;color:#888;font-size:11px;text-align:right;margin-top:3px}
+#send{display:flex;gap:8px;padding:10px;background:#f0f2f5}
+#send input{flex:1;margin:0}#send button{width:auto;padding:12px 20px}
+.empty{margin:auto;color:#666}
+@media(max-width:700px){#side{width:100%}#chat{display:none}#app.open #side{display:none}#app.open #chat{display:flex}}
+</style></head><body>
+
+<div id="auth">
+  <h1>ChatKu</h1><p id="subtitle">Masuk untuk mulai chatting</p>
+  <input id="name" class="hidden" placeholder="Nama lengkap">
+  <input id="email" type="email" placeholder="Email">
+  <input id="password" type="password" placeholder="Password">
+  <div class="err" id="err"></div>
+  <button id="submit">Login</button>
+  <span class="link" id="toggle">Belum punya akun? Daftar</span>
+  <span class="link" id="demo">Masuk akun demo</span>
+</div>
+
+<div id="app" class="hidden">
+  <div id="side">
+    <div id="me"><span id="myname"></span><button id="logout">Logout</button></div>
+    <div id="contacts"></div>
+  </div>
+  <div id="chat">
+    <div id="head">Pilih kontak</div>
+    <div id="msgs"><div class="empty">Pilih kontak di kiri untuk mulai chat.<br>Kontak muncul setelah ada pengguna lain yang daftar.</div></div>
+    <form id="send"><input id="text" placeholder="Ketik pesan..." autocomplete="off"><button>Kirim</button></form>
+  </div>
+</div>
+
+<script>
+const API = "https://chat-backend-vercel-silk.vercel.app";
+let token = localStorage.getItem("token");
+let me = JSON.parse(localStorage.getItem("me") || "null");
+let active = null, mode = "login", timer = null;
+const $ = id => document.getElementById(id);
+
+async function api(path, opts = {}) {
+  const r = await fetch(API + path, {
+    ...opts,
+    headers: { "Content-Type": "application/json",
+      ...(token ? { Authorization: "Bearer " + token } : {}), ...(opts.headers || {}) }
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Terjadi kesalahan");
+  return data;
+}
+
+$("toggle").onclick = () => {
+  mode = mode === "login" ? "register" : "login";
+  $("name").classList.toggle("hidden", mode === "login");
+  $("submit").textContent = mode === "login" ? "Login" : "Daftar";
+  $("subtitle").textContent = mode === "login" ? "Masuk untuk mulai chatting" : "Buat akun baru";
+  $("toggle").textContent = mode === "login" ? "Belum punya akun? Daftar" : "Sudah punya akun? Login";
+};
+$("demo").onclick = () => { $("email").value = "demo@chat.id"; $("password").value = "demo123"; mode = "login"; $("submit").click(); };
+
+$("submit").onclick = async () => {
+  $("err").textContent = "";
+  try {
+    const body = { email: $("email").value, password: $("password").value };
+    if (mode === "register") body.name = $("name").value;
+    const d = await api("/api/auth/" + mode, { method: "POST", body: JSON.stringify(body) });
+    token = d.token; me = d.user;
+    localStorage.setItem("token", token); localStorage.setItem("me", JSON.stringify(me));
+    showApp();
+  } catch (e) { $("err").textContent = e.message; }
+};
+
+$("logout").onclick = () => { localStorage.clear(); location.reload(); };
+
+function showApp() {
+  $("auth").classList.add("hidden"); $("app").classList.remove("hidden");
+  $("myname").textContent = me.name;
+  loadContacts();
+  clearInterval(timer); timer = setInterval(() => { loadContacts(); if (active) loadMsgs(); }, 4000);
+}
+
+async function loadContacts() {
+  try {
+    const { contacts } = await api("/api/contacts");
+    $("contacts").innerHTML = contacts.length ? "" :
+      '<div class="contact"><span>Belum ada pengguna lain. Ajak teman daftar, atau daftar akun kedua pakai email lain.</span></div>';
+    contacts.forEach(c => {
+      const div = document.createElement("div");
+      div.className = "contact" + (active && active.id === c.id ? " active" : "");
+      div.innerHTML = "<b></b><span></span>" + (c.unread ? '<span class="badge">' + c.unread + "</span>" : "");
+      div.querySelector("b").textContent = c.name;
+      div.querySelector("span").textContent = c.last_message || c.email;
+      div.onclick = () => { active = c; $("app").classList.add("open");
+        $("head").textContent = c.name; loadContacts(); loadMsgs(); };
+      $("contacts").appendChild(div);
+    });
+  } catch (e) { if (/Token/.test(e.message)) $("logout").click(); }
+}
+
+async function loadMsgs() {
+  const { messages } = await api("/api/messages/" + active.id);
+  const box = $("msgs"); const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 60;
+  box.innerHTML = "";
+  messages.forEach(m => {
+    const div = document.createElement("div");
+    div.className = "msg" + (m.sender_id === me.id ? " mine" : "");
+    div.textContent = m.text;
+    const t = document.createElement("small");
+    t.textContent = new Date(m.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    div.appendChild(t); box.appendChild(div);
+  });
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+$("send").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !active) return;
+  $("text").value = "";
+  await api("/api/messages", { method: "POST",
+    body: JSON.stringify({ receiver_id: active.id, text }) });
+  loadMsgs(); loadContacts();
+};
+
+if (token && me) showApp();
+</script></body></html>
